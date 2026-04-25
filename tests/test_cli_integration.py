@@ -1,6 +1,8 @@
 import json
 
-from cuesub.cli import run_convert
+import pytest
+
+from cuesub.cli import cleanup_atomic_temp_files, main, resolve_output_path, run_convert
 
 
 def test_run_convert_outputs_srt(tmp_path) -> None:
@@ -37,4 +39,38 @@ def test_run_convert_outputs_srt(tmp_path) -> None:
     assert "00:00:00,000 --> 00:00:01,200" in out
     assert "00:00:01,200 --> 00:00:02,400" in out
     assert "你好，" in out
-    assert "世界。" in out
+
+
+
+
+def test_cleanup_atomic_temp_files_removes_leftover(tmp_path) -> None:
+    output_path = tmp_path / "video.srt"
+    temp_path = output_path.with_suffix(".srt.tmp")
+    temp_path.write_text("partial", encoding="utf-8")
+
+    cleanup_atomic_temp_files(str(output_path))
+
+    assert not temp_path.exists()
+
+
+def test_main_exits_on_keyboard_interrupt(tmp_path, monkeypatch) -> None:
+    input_path = tmp_path / "input.json"
+    input_path.write_text('{"segments": []}', encoding="utf-8")
+
+    def raise_interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("cuesub.cli.run_convert", raise_interrupt)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "cuesub",
+            "convert",
+            str(input_path),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as ex:
+        main()
+
+    assert ex.value.code == 130

@@ -1,0 +1,27 @@
+{
+  "segments": [
+    {
+      "start": "number",
+      "end": "number",
+      "text": "string",
+      "words": [
+        {
+          "word": "string",
+          "start": "number",
+          "end": "number",
+          "score": "number"
+        }
+      ],
+      "avg_logprob": "number"
+    }
+  ],
+  "word_segments": [
+    {
+      "word": "string",
+      "start": "number",
+      "end": "number",
+      "score": "number"
+    }
+  ],
+  "language": "string"
+}

@@ -37,7 +37,7 @@ def test_load_config_reads_env_when_cli_missing(monkeypatch) -> None:
     assert cfg.model == "m"
 
 
-def test_load_config_falls_back_to_defaults(monkeypatch) -> None:
+def test_load_config_falls_back_to_defaults(monkeypatch, tmp_path) -> None:
     keys = [
         "CUESUB_MAX_LEN",
         "CUESUB_TIMEOUT",
@@ -46,7 +46,9 @@ def test_load_config_falls_back_to_defaults(monkeypatch) -> None:
         "CUESUB_MODEL",
     ]
     for key in keys:
-        monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv(key, "")
+
+    monkeypatch.chdir(tmp_path)
 
     cfg = load_config(
         {

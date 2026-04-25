@@ -9,5 +9,8 @@ wheels/
 # Virtual environments
 .venv
 
+# Local environment files
+.env
+
 # Local git worktrees
 .worktrees/
