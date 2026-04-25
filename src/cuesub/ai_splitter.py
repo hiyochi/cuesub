@@ -4,6 +4,19 @@ import time
 import httpx
 
 
+RETRY_DELAYS = [0.5, 1.0]
+BACKOFF_SLEEP_SLICE = 0.05
+MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
+
+
+def _interruptible_sleep(delay_seconds: float) -> None:
+    remaining = delay_seconds
+    while remaining > 0:
+        sleep_seconds = min(BACKOFF_SLEEP_SLICE, remaining)
+        time.sleep(sleep_seconds)
+        remaining -= sleep_seconds
+
+
 def ai_semantic_split(
     text: str,
     max_len: int,
@@ -32,28 +45,45 @@ def ai_semantic_split(
         ],
     }
 
+    owns_client = client is None
     http_client = client or httpx.Client(timeout=timeout)
     url = base_url.rstrip("/") + "/chat/completions"
 
-    delays = [0.5, 1.0, 2.0]
-    for idx, delay in enumerate(delays, start=1):
-        try:
-            response = http_client.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                json=payload,
-            )
-            response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
-            parts = json.loads(content)
-            if not isinstance(parts, list) or not parts:
-                raise ValueError("empty split")
-            return [str(x).strip() for x in parts if str(x).strip()]
-        except Exception as error:
-            print(
-                f"[AI_SPLIT_RETRY] attempt={idx} reason={type(error).__name__} sentence={text}"
-            )
-            if idx < 3:
-                time.sleep(delay)
+    try:
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                response = http_client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload,
+                )
+                response.raise_for_status()
+                content = response.json()["choices"][0]["message"]["content"]
+                parts = json.loads(content)
+                if not isinstance(parts, list) or not parts:
+                    raise ValueError("empty split")
+                normalized = [str(x).strip() for x in parts if str(x).strip()]
+                if not normalized:
+                    raise ValueError("empty split")
+                return normalized
+            except KeyboardInterrupt:
+                raise
+            except (
+                httpx.HTTPError,
+                json.JSONDecodeError,
+                KeyError,
+                IndexError,
+                TypeError,
+                ValueError,
+            ) as error:
+                print(
+                    f"[AI_SPLIT_RETRY] attempt={attempt} reason={type(error).__name__} sentence={text}"
+                )
+                if attempt < MAX_ATTEMPTS:
+                    _interruptible_sleep(RETRY_DELAYS[attempt - 1])
+    finally:
+        if owns_client:
+            http_client.close()
+
     print(f"[AI_SPLIT_FALLBACK] sentence={text}")
     return [text]
