@@ -7,7 +7,11 @@ authors = [
     { name = "hiyochi", email = "62633777+hiyochi@users.noreply.github.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "httpx>=0.28.1",
+    "python-dotenv>=1.2.2",
+    "rapidfuzz>=3.14.5",
+]
 
 [project.scripts]
 cuesub = "cuesub:main"
@@ -15,3 +19,8 @@ cuesub = "cuesub:main"
 [build-system]
 requires = ["uv_build>=0.11.7,<0.12.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]

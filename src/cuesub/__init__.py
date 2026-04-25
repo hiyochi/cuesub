@@ -1,2 +1,3 @@
-def main() -> None:
-    print("Hello from cuesub!")
+from cuesub.cli import main
+
+__all__ = ["main"]
