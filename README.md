@@ -1,0 +1,102 @@
+# CueSub
+
+将带时间戳的 JSON（仅使用 `segments`）转换为 `.srt` 字幕文件。
+
+## 功能特性
+
+- 仅消费输入中的 `segments` 字段。
+- 先按停顿标点切分句子：`,，、.。!?！？;；`。
+- 保持成对标点完整性（如 `()（）""“”`）。
+- 子句超过长度上限时，才调用 OpenAI 兼容接口做语义切分。
+- AI 切分失败时指数退避重试 3 次，最终回退原子句并输出 `stdout` 日志。
+- 使用 `words` 做时间对齐；无法精准匹配时使用 `RapidFuzz` 模糊匹配。
+- 允许相邻字幕时间重叠。
+- 输出文本会自动 `trim`（去除左右空白）。
+- 使用 `atomicwrites` 原子写入，避免中断导致目标文件损坏。
+- 支持 `Ctrl + C` 快速中断，并清理临时文件。
+
+## 环境要求
+
+- Python >= `3.14`
+- `uv`
+
+## 安装与运行
+
+在项目根目录执行：
+
+```bash
+uv sync --all-groups
+```
+
+转换命令：
+
+```bash
+uv run cuesub convert <input.json> [-o <output.srt>] [--max-len 80] [--base-url ...] [--api-key ...] [--model ...] [--timeout ...]
+```
+
+示例：
+
+```bash
+uv run cuesub convert sample.json
+uv run cuesub convert sample.json -o out.srt --max-len 60
+```
+
+## 参数说明
+
+- `input`：输入 JSON 路径。
+- `-o, --output`：输出 SRT 路径（可选）。
+  - 不传时默认输出到输入文件同目录、同文件名、扩展名改为 `.srt`。
+- `--max-len`：单句长度上限，默认 `80`。
+- `--base-url`：AI 接口基础地址。
+- `--api-key`：AI 接口密钥。
+- `--model`：模型名。
+- `--timeout`：AI 请求超时时间（秒）。
+
+## 配置优先级
+
+支持 `CLI` 参数、`.env` 文件、`CUESUB_*` 环境变量，优先级为：
+
+`CLI > env > default`
+
+可用环境变量：
+
+- `CUESUB_MAX_LEN`
+- `CUESUB_TIMEOUT`
+- `CUESUB_BASE_URL`
+- `CUESUB_API_KEY`
+- `CUESUB_MODEL`
+
+示例 `.env`：
+
+```env
+CUESUB_MAX_LEN=80
+CUESUB_TIMEOUT=15
+CUESUB_BASE_URL=https://api.example.com/v1
+CUESUB_API_KEY=your_api_key
+CUESUB_MODEL=gpt-4o-mini
+```
+
+当 `base_url / api_key / model` 任一缺失时，超长子句不会调用 AI，直接回退为原子句。
+
+## 输入 JSON 要求
+
+仅使用 `segments`，每个元素至少应包含：
+
+- `start`（number）
+- `end`（number）
+- `text`（string）
+- `words`（array）
+  - `word`（string）
+  - `start`（number）
+  - `end`（number）
+
+参考文件：
+
+- [json_structure.json](json_structure.json)
+- [sample.json](sample.json)
+
+## 测试
+
+```bash
+uv run pytest -q
+```
