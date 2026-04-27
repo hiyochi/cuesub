@@ -6,10 +6,12 @@ from atomicwrites import atomic_write
 from cuesub.ai_splitter import ai_semantic_split
 from cuesub.aligner import align_sentences_to_words
 from cuesub.config import load_config
+from cuesub.corrector import correct_entries, parse_hotwords
 from cuesub.models import Cue
 from cuesub.parser import load_segments
 from cuesub.splitter import split_by_punctuation
 from cuesub.srt import render_srt
+from cuesub.srt_parser import parse_srt, render_srt_entries
 
 
 def cleanup_atomic_temp_files(output_path: str) -> None:
@@ -63,6 +65,55 @@ def run_convert(
         f.write(output)
 
 
+def run_correct(
+    input_path: str,
+    output_path: str,
+    hotwords_raw: str,
+    gap: float,
+    base_url: str,
+    api_key: str,
+    model: str,
+    timeout: float,
+    overwrite: bool,
+) -> None:
+    if gap <= 0:
+        raise ValueError("gap must be > 0")
+
+    hotwords = parse_hotwords(hotwords_raw)
+    if not hotwords:
+        raise ValueError("hotwords is required")
+
+    output_file = Path(output_path)
+    if output_file.exists() and not overwrite:
+        raise ValueError("output file already exists, use --overwrite")
+
+    raw = Path(input_path).read_text(encoding="utf-8")
+    entries = parse_srt(raw)
+    corrected = correct_entries(
+        entries=entries,
+        hotwords=hotwords,
+        gap=gap,
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        timeout=timeout,
+    )
+
+    if len(corrected) != len(entries):
+        raise ValueError("corrected entries length mismatch")
+
+    output = render_srt_entries(corrected)
+    with atomic_write(
+        output_file,
+        mode="w",
+        encoding="utf-8",
+        overwrite=True,
+        prefix=f"{output_file.name}.",
+        suffix=".tmp",
+    ) as f:
+        f.write(output)
+
+
 def resolve_output_path(input_path: str, output_path: str | None) -> str:
     if output_path:
         return output_path
@@ -70,9 +121,17 @@ def resolve_output_path(input_path: str, output_path: str | None) -> str:
     return str(input_file.with_suffix(".srt"))
 
 
+def resolve_correct_output_path(input_path: str, output_path: str | None) -> str:
+    if output_path:
+        return output_path
+    input_file = Path(input_path)
+    return str(input_file.with_name(f"{input_file.stem}.corrected.srt"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cuesub")
     sub = parser.add_subparsers(dest="cmd", required=True)
+
     convert = sub.add_parser("convert")
     convert.add_argument("input")
     convert.add_argument("-o", "--output", default=None)
@@ -82,28 +141,70 @@ def main() -> None:
     convert.add_argument("--model", default=None)
     convert.add_argument("--timeout", type=float, default=None)
 
+    correct = sub.add_parser("correct")
+    correct.add_argument("input")
+    correct.add_argument("--hotwords", required=True)
+    correct.add_argument("-o", "--output", default=None)
+    correct.add_argument("--gap", type=float, default=1.5)
+    correct.add_argument("--overwrite", action="store_true")
+    correct.add_argument("--base-url", default=None)
+    correct.add_argument("--api-key", default=None)
+    correct.add_argument("--model", default=None)
+    correct.add_argument("--timeout", type=float, default=None)
+
     args = parser.parse_args()
+
+    if args.cmd == "convert":
+        cfg = load_config(
+            {
+                "max_len": args.max_len,
+                "base_url": args.base_url,
+                "api_key": args.api_key,
+                "model": args.model,
+                "timeout": args.timeout,
+            }
+        )
+        output_path = resolve_output_path(args.input, args.output)
+
+        try:
+            run_convert(
+                input_path=args.input,
+                output_path=output_path,
+                max_len=cfg.max_len,
+                base_url=cfg.base_url,
+                api_key=cfg.api_key,
+                model=cfg.model,
+                timeout=cfg.timeout,
+            )
+        except KeyboardInterrupt:
+            cleanup_atomic_temp_files(output_path)
+            raise SystemExit(130) from None
+        return
+
     cfg = load_config(
         {
-            "max_len": args.max_len,
             "base_url": args.base_url,
             "api_key": args.api_key,
             "model": args.model,
             "timeout": args.timeout,
         }
     )
-    output_path = resolve_output_path(args.input, args.output)
+    output_path = resolve_correct_output_path(args.input, args.output)
 
     try:
-        run_convert(
+        run_correct(
             input_path=args.input,
             output_path=output_path,
-            max_len=cfg.max_len,
+            hotwords_raw=args.hotwords,
+            gap=args.gap,
             base_url=cfg.base_url,
             api_key=cfg.api_key,
             model=cfg.model,
             timeout=cfg.timeout,
+            overwrite=bool(args.overwrite),
         )
     except KeyboardInterrupt:
         cleanup_atomic_temp_files(output_path)
         raise SystemExit(130) from None
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc

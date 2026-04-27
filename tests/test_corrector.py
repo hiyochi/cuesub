@@ -1,0 +1,179 @@
+import json
+
+import pytest
+
+from cuesub.corrector import correct_entries, correct_group_with_ai, group_entries_by_gap, parse_hotwords
+from cuesub.srt_parser import SrtEntry
+
+
+class FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._payload = payload
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class StaticClient:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+    def post(self, *_args, **_kwargs) -> FakeResponse:
+        return FakeResponse(self.payload)
+
+
+class FlakyClient:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def post(self, *_args, **_kwargs):
+        self.calls += 1
+        if self.calls in (1, 2, 3):
+            raise RuntimeError("group1 failed")
+        if self.calls == 4:
+            raise RuntimeError("group2 first failed")
+
+        payload = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {"items": [{"idx_in_group": 0, "text": "fixed"}]},
+                            ensure_ascii=False,
+                        )
+                    }
+                }
+            ]
+        }
+        return FakeResponse(payload)
+
+
+def test_parse_hotwords_trim_and_dedupe() -> None:
+    value = "  foo,bar , foo ,, baz  "
+    assert parse_hotwords(value) == ["foo", "bar", "baz"]
+
+
+def test_group_entries_by_gap_uses_strict_greater_than() -> None:
+    entries = [
+        SrtEntry(index=1, start=0.0, end=1.0, text="a"),
+        SrtEntry(index=2, start=2.5, end=3.0, text="b"),
+        SrtEntry(index=3, start=4.6, end=5.0, text="c"),
+    ]
+
+    groups = group_entries_by_gap(entries, gap=1.5)
+    assert [[e.index for e in group] for group in groups] == [[1, 2], [3]]
+
+
+def test_correct_group_with_ai_updates_text_only() -> None:
+    group = [
+        SrtEntry(index=1, start=0.0, end=1.0, text="helo"),
+        SrtEntry(index=2, start=1.0, end=2.0, text="wrld"),
+    ]
+    payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": '{"items":[{"idx_in_group":0,"text":"hello"},{"idx_in_group":1,"text":"world"}]}'
+                }
+            }
+        ]
+    }
+
+    out = correct_group_with_ai(
+        group=group,
+        hotwords=["world"],
+        base_url="https://x",
+        api_key="k",
+        model="m",
+        timeout=3.0,
+        client=StaticClient(payload),
+    )
+
+    assert [x.text for x in out] == ["hello", "world"]
+    assert [x.start for x in out] == [0.0, 1.0]
+    assert [x.end for x in out] == [1.0, 2.0]
+
+
+def test_correct_group_with_ai_fallback_on_invalid_length() -> None:
+    group = [SrtEntry(index=1, start=0.0, end=1.0, text="helo")]
+    payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": '{"items":[{"idx_in_group":0,"text":"hello"},{"idx_in_group":1,"text":"oops"}]}'
+                }
+            }
+        ]
+    }
+
+    out = correct_group_with_ai(
+        group=group,
+        hotwords=["hello"],
+        base_url="https://x",
+        api_key="k",
+        model="m",
+        timeout=3.0,
+        client=StaticClient(payload),
+    )
+
+    assert out == group
+
+
+def test_correct_entries_continue_after_group_failure() -> None:
+    entries = [
+        SrtEntry(index=1, start=0.0, end=1.0, text="bad1"),
+        SrtEntry(index=2, start=4.0, end=5.0, text="bad2"),
+    ]
+
+    out = correct_entries(
+        entries=entries,
+        hotwords=["fixed"],
+        gap=1.5,
+        base_url="https://x",
+        api_key="k",
+        model="m",
+        timeout=2.0,
+        client=FlakyClient(),
+    )
+
+    assert out[0].text == "bad1"
+    assert out[1].text == "fixed"
+
+
+def test_correct_entries_returns_original_when_ai_not_configured() -> None:
+    entries = [
+        SrtEntry(index=1, start=0.0, end=1.0, text="bad1"),
+    ]
+
+    out = correct_entries(
+        entries=entries,
+        hotwords=["fixed"],
+        gap=1.5,
+        base_url="",
+        api_key="",
+        model="",
+        timeout=2.0,
+        client=None,
+    )
+
+    assert out == entries
+
+
+def test_correct_group_with_ai_propagates_keyboard_interrupt() -> None:
+    class InterruptClient:
+        def post(self, *_args, **_kwargs):
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        correct_group_with_ai(
+            group=[SrtEntry(index=1, start=0.0, end=1.0, text="x")],
+            hotwords=["x"],
+            base_url="https://x",
+            api_key="k",
+            model="m",
+            timeout=1.0,
+            client=InterruptClient(),
+        )

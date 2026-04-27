@@ -1,6 +1,6 @@
 # CueSub
 
-将带时间戳的 JSON（仅使用 `segments`）转换为 `.srt` 字幕文件。
+将带时间戳的 JSON（仅使用 `segments`）转换为 `.srt` 字幕文件，并支持对已有 SRT 做误听修正。
 
 ## 功能特性
 
@@ -14,6 +14,7 @@
 - 输出文本会自动 `trim`（去除左右空白）。
 - 使用 `atomicwrites` 原子写入，避免中断导致目标文件损坏。
 - 支持 `Ctrl + C` 快速中断，并清理临时文件。
+- 新增 `correct` 子命令：按静默间隙分组调用 AI 修正字幕文本，保持条目数与时间轴不变。
 
 ## 环境要求
 
@@ -34,14 +35,24 @@ uv sync --all-groups
 uv run cuesub convert <input.json> [-o <output.srt>] [--max-len 80] [--base-url ...] [--api-key ...] [--model ...] [--timeout ...]
 ```
 
+纠错命令：
+
+```bash
+uv run cuesub correct <input.srt> --hotwords "word1, word2" [-o <output.srt>] [--gap 1.5] [--overwrite] [--base-url ...] [--api-key ...] [--model ...] [--timeout ...]
+```
+
 示例：
 
 ```bash
 uv run cuesub convert sample.json
 uv run cuesub convert sample.json -o out.srt --max-len 60
+uv run cuesub correct sample.srt --hotwords "Claude, CueSub"
+uv run cuesub correct sample.srt --hotwords "Claude, CueSub" --gap 2.0 -o corrected.srt --overwrite
 ```
 
 ## 参数说明
+
+### convert
 
 - `input`：输入 JSON 路径。
 - `-o, --output`：输出 SRT 路径（可选）。
@@ -51,6 +62,25 @@ uv run cuesub convert sample.json -o out.srt --max-len 60
 - `--api-key`：AI 接口密钥。
 - `--model`：模型名。
 - `--timeout`：AI 请求超时时间（秒）。
+
+### correct
+
+- `input`：输入 SRT 路径。
+- `--hotwords`：必填，逗号分隔热词字符串。
+- `-o, --output`：输出 SRT 路径（可选）。
+  - 不传时默认输出为 `<input_stem>.corrected.srt`。
+- `--gap`：分组间隙阈值（秒），默认 `1.5`。
+  - 仅当相邻条目间隙 `> gap` 时断组；`gap == 1.5` 不断组。
+- `--overwrite`：允许覆盖已存在输出文件。
+- `--base-url`：AI 接口基础地址。
+- `--api-key`：AI 接口密钥。
+- `--model`：模型名。
+- `--timeout`：AI 请求超时时间（秒）。
+
+纠错行为约束：
+
+- 仅修正字幕文本，不改变条目数量、顺序与 `index/start/end` 时间轴。
+- 单组 AI 失败（网络、超时、响应不合法等）时，该组原文透传并继续后续分组。
 
 ## 配置优先级
 
@@ -76,7 +106,10 @@ CUESUB_API_KEY=your_api_key
 CUESUB_MODEL=gpt-4o-mini
 ```
 
-当 `base_url / api_key / model` 任一缺失时，超长子句不会调用 AI，直接回退为原子句。
+当 `base_url / api_key / model` 任一缺失时：
+
+- `convert` 的超长子句不会调用 AI，直接回退为原子句。
+- `correct` 会跳过 AI 修正并保持原文输出。
 
 ## 输入 JSON 要求
 

@@ -2,7 +2,15 @@ import json
 
 import pytest
 
-from cuesub.cli import cleanup_atomic_temp_files, main, resolve_output_path, run_convert
+from cuesub.cli import (
+    cleanup_atomic_temp_files,
+    main,
+    resolve_correct_output_path,
+    resolve_output_path,
+    run_convert,
+    run_correct,
+)
+from cuesub.srt_parser import SrtEntry
 
 
 def test_run_convert_outputs_srt(tmp_path) -> None:
@@ -41,8 +49,6 @@ def test_run_convert_outputs_srt(tmp_path) -> None:
     assert "你好，" in out
 
 
-
-
 def test_cleanup_atomic_temp_files_removes_leftover(tmp_path) -> None:
     output_path = tmp_path / "video.srt"
     temp_path = output_path.with_suffix(".srt.tmp")
@@ -74,3 +80,105 @@ def test_main_exits_on_keyboard_interrupt(tmp_path, monkeypatch) -> None:
         main()
 
     assert ex.value.code == 130
+
+
+def test_resolve_correct_output_path_default(tmp_path) -> None:
+    src = tmp_path / "demo.srt"
+    src.write_text("", encoding="utf-8")
+    out = resolve_correct_output_path(str(src), None)
+    assert out.endswith("demo.corrected.srt")
+
+
+def test_main_correct_requires_hotwords(tmp_path, monkeypatch) -> None:
+    src = tmp_path / "demo.srt"
+    src.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["cuesub", "correct", str(src)])
+    with pytest.raises(SystemExit):
+        main()
+
+
+def test_run_correct_keeps_timeline_and_count(tmp_path, monkeypatch) -> None:
+    src = tmp_path / "in.srt"
+    out = tmp_path / "out.srt"
+    src.write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nhelo\n\n"
+        "2\n00:00:01,100 --> 00:00:02,000\nwrld\n",
+        encoding="utf-8",
+    )
+
+    def fake_correct_entries(**kwargs):
+        entries = kwargs["entries"]
+        return [
+            SrtEntry(index=1, start=0.0, end=1.0, text="hello"),
+            SrtEntry(index=2, start=1.1, end=2.0, text="world"),
+            entries[0],
+        ][: len(entries)]
+
+    monkeypatch.setattr("cuesub.cli.correct_entries", fake_correct_entries)
+    run_correct(
+        input_path=str(src),
+        output_path=str(out),
+        hotwords_raw="hello, world",
+        gap=1.5,
+        base_url="",
+        api_key="",
+        model="",
+        timeout=3.0,
+        overwrite=True,
+    )
+
+    value = out.read_text(encoding="utf-8")
+    assert "00:00:00,000 --> 00:00:01,000" in value
+    assert "00:00:01,100 --> 00:00:02,000" in value
+    assert "hello" in value and "world" in value
+
+
+def test_run_correct_rejects_existing_output_without_overwrite(tmp_path) -> None:
+    src = tmp_path / "in.srt"
+    out = tmp_path / "out.srt"
+    src.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+    out.write_text("existing", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        run_correct(
+            input_path=str(src),
+            output_path=str(out),
+            hotwords_raw="hello",
+            gap=1.5,
+            base_url="",
+            api_key="",
+            model="",
+            timeout=3.0,
+            overwrite=False,
+        )
+
+
+def test_run_correct_rejects_length_mismatch(tmp_path, monkeypatch) -> None:
+    src = tmp_path / "in.srt"
+    out = tmp_path / "out.srt"
+    src.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+
+    def fake_wrong_entries(**_kwargs):
+        return []
+
+    monkeypatch.setattr("cuesub.cli.correct_entries", fake_wrong_entries)
+
+    with pytest.raises(ValueError):
+        run_correct(
+            input_path=str(src),
+            output_path=str(out),
+            hotwords_raw="hello",
+            gap=1.5,
+            base_url="x",
+            api_key="k",
+            model="m",
+            timeout=3.0,
+            overwrite=True,
+        )
+
+
+def test_resolve_output_path_default(tmp_path) -> None:
+    src = tmp_path / "demo.json"
+    src.write_text("{}", encoding="utf-8")
+    out = resolve_output_path(str(src), None)
+    assert out.endswith("demo.srt")
