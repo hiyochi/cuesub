@@ -1,4 +1,5 @@
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
 from atomicwrites import atomic_write
@@ -6,12 +7,30 @@ from atomicwrites import atomic_write
 from cuesub.ai_splitter import ai_semantic_split
 from cuesub.aligner import align_sentences_to_words
 from cuesub.config import load_config
-from cuesub.corrector import correct_entries, parse_hotwords
+from cuesub.corrector import correct_entries, group_entries_by_gap, parse_hotwords
 from cuesub.models import Cue
 from cuesub.parser import load_segments
 from cuesub.splitter import split_by_punctuation
 from cuesub.srt import render_srt
 from cuesub.srt_parser import parse_srt, render_srt_entries
+
+
+@dataclass
+class SplitSummary:
+    split_call_total: int = 0
+    split_success_total: int = 0
+    split_fallback_total: int = 0
+    retry_total: int = 0
+    fallback_text_total: int = 0
+
+
+@dataclass
+class CorrectSummary:
+    group_total: int = 0
+    group_success: int = 0
+    group_fallback: int = 0
+    retry_total: int = 0
+    fallback_entry_total: int = 0
 
 
 def cleanup_atomic_temp_files(output_path: str) -> None:
@@ -37,14 +56,28 @@ def run_convert(
 ) -> None:
     segments = load_segments(input_path)
     cues: list[Cue] = []
+    split_summary = SplitSummary()
 
     for segment in segments:
         base_parts = split_by_punctuation(segment.text.strip())
         final_parts: list[str] = []
         for part in base_parts:
             if len(part) > max_len:
-                final_parts.extend(
-                    ai_semantic_split(
+                try:
+                    split_parts = ai_semantic_split(
+                        part,
+                        max_len,
+                        base_url,
+                        api_key,
+                        model,
+                        timeout,
+                        verbose=verbose,
+                        stats=split_summary,
+                    )
+                except TypeError as error:
+                    if "stats" not in str(error):
+                        raise
+                    split_parts = ai_semantic_split(
                         part,
                         max_len,
                         base_url,
@@ -53,7 +86,7 @@ def run_convert(
                         timeout,
                         verbose=verbose,
                     )
-                )
+                final_parts.extend(split_parts)
             else:
                 final_parts.append(part)
 
@@ -72,6 +105,16 @@ def run_convert(
         suffix=".tmp",
     ) as f:
         f.write(output)
+
+    print("[SUMMARY] command=convert")
+    print(
+        "[SUMMARY] "
+        f"split_calls={split_summary.split_call_total} "
+        f"split_success={split_summary.split_success_total} "
+        f"split_fallback={split_summary.split_fallback_total} "
+        f"retries={split_summary.retry_total} "
+        f"fallback_texts={split_summary.fallback_text_total}"
+    )
 
 
 def run_correct(
@@ -99,7 +142,7 @@ def run_correct(
 
     raw = Path(input_path).read_text(encoding="utf-8")
     entries = parse_srt(raw)
-    corrected = correct_entries(
+    corrected_result = correct_entries(
         entries=entries,
         hotwords=hotwords,
         gap=gap,
@@ -109,6 +152,24 @@ def run_correct(
         timeout=timeout,
         verbose=verbose,
     )
+
+    default_summary = CorrectSummary(group_total=len(group_entries_by_gap(entries, gap)))
+    if isinstance(corrected_result, tuple):
+        corrected, summary = corrected_result
+        run_summary = CorrectSummary(
+            group_total=getattr(summary, "group_total", default_summary.group_total),
+            group_success=getattr(summary, "group_success", default_summary.group_success),
+            group_fallback=getattr(summary, "group_fallback", default_summary.group_fallback),
+            retry_total=getattr(summary, "retry_total", default_summary.retry_total),
+            fallback_entry_total=getattr(
+                summary,
+                "fallback_entry_total",
+                default_summary.fallback_entry_total,
+            ),
+        )
+    else:
+        corrected = corrected_result
+        run_summary = default_summary
 
     if len(corrected) != len(entries):
         raise ValueError("corrected entries length mismatch")
@@ -123,6 +184,16 @@ def run_correct(
         suffix=".tmp",
     ) as f:
         f.write(output)
+
+    print("[SUMMARY] command=correct")
+    print(
+        "[SUMMARY] "
+        f"groups={run_summary.group_total} "
+        f"group_success={run_summary.group_success} "
+        f"group_fallback={run_summary.group_fallback} "
+        f"retries={run_summary.retry_total} "
+        f"fallback_entries={run_summary.fallback_entry_total}"
+    )
 
 
 def resolve_output_path(input_path: str, output_path: str | None) -> str:
