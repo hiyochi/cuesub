@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import pytest
 
 from cuesub.corrector import (
@@ -41,9 +42,9 @@ class FlakyClient:
     def post(self, *_args, **_kwargs):
         self.calls += 1
         if self.calls in (1, 2, 3):
-            raise RuntimeError("group1 failed")
+            raise httpx.HTTPError("group1 failed")
         if self.calls == 4:
-            raise RuntimeError("group2 first failed")
+            raise httpx.HTTPError("group2 first failed")
 
         payload = {
             "choices": [
