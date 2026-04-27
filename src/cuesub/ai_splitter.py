@@ -1,14 +1,24 @@
 import json
 import sys
 import time
+from dataclasses import dataclass
 
 import httpx
 
 
-RETRY_DELAYS = [0.5, 1.0]
+RETRY_DELAYS = [1.0, 2.0]
 BACKOFF_SLEEP_SLICE = 0.05
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 RESPONSE_PREVIEW_LIMIT = 200
+
+
+@dataclass
+class SplitSummary:
+    split_call_total: int = 0
+    split_success_total: int = 0
+    split_fallback_total: int = 0
+    retry_total: int = 0
+    fallback_text_total: int = 0
 
 
 def _interruptible_sleep(delay_seconds: float) -> None:
@@ -48,9 +58,13 @@ def ai_semantic_split(
     timeout: float,
     client: httpx.Client | None = None,
     verbose: bool = False,
+    stats: SplitSummary | None = None,
 ) -> list[str]:
     if not base_url or not api_key or not model:
         return [text]
+
+    if stats is not None:
+        stats.split_call_total += 1
 
     payload = {
         "model": model,
@@ -107,6 +121,8 @@ def ai_semantic_split(
                 normalized = [str(x).strip() for x in parts if str(x).strip()]
                 if not normalized:
                     raise ValueError("empty split")
+                if stats is not None:
+                    stats.split_success_total += 1
                 return normalized
             except KeyboardInterrupt:
                 raise
@@ -123,11 +139,16 @@ def ai_semantic_split(
                     f"[AI_SPLIT_RETRY] attempt={attempt} reason={type(error).__name__} text_len={len(text)}",
                 )
                 if attempt < MAX_ATTEMPTS:
+                    if stats is not None:
+                        stats.retry_total += 1
                     _interruptible_sleep(RETRY_DELAYS[attempt - 1])
     finally:
         if owns_client:
             http_client.close()
 
+    if stats is not None:
+        stats.split_fallback_total += 1
+        stats.fallback_text_total += 1
     _vlog(verbose, f"[AI_SPLIT_FALLBACK] text_len={len(text)}")
     return [text]
 

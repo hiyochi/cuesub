@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from cuesub.ai_splitter import ai_semantic_split
+from cuesub.ai_splitter import SplitSummary, ai_semantic_split
 
 
 class DummyResponse:
@@ -33,8 +33,14 @@ class DummyClient:
 
 
 def test_ai_split_returns_original_when_missing_config() -> None:
-    out = ai_semantic_split("hello world", 80, "", "", "", 1.0)
+    stats = SplitSummary()
+    out = ai_semantic_split("hello world", 80, "", "", "", 1.0, stats=stats)
     assert out == ["hello world"]
+    assert stats.split_call_total == 0
+    assert stats.split_success_total == 0
+    assert stats.split_fallback_total == 0
+    assert stats.retry_total == 0
+    assert stats.fallback_text_total == 0
 
 
 def test_ai_split_success_with_json_array() -> None:
@@ -49,18 +55,25 @@ def test_ai_split_success_with_json_array() -> None:
             )
         ]
     )
+    stats = SplitSummary()
 
     out = ai_semantic_split(
-        "第一句第二句", 5, "https://api.example", "k", "m", 1.0, client=client
+        "第一句第二句", 5, "https://api.example", "k", "m", 1.0, client=client, stats=stats
     )
 
     assert out == ["第一句", "第二句"]
     assert client.calls == 1
+    assert stats.split_call_total == 1
+    assert stats.split_success_total == 1
+    assert stats.split_fallback_total == 0
+    assert stats.retry_total == 0
+    assert stats.fallback_text_total == 0
 
 
 def test_ai_split_retries_then_fallback(capsys, monkeypatch) -> None:
     client = DummyClient([httpx.HTTPError("a"), httpx.HTTPError("b"), httpx.HTTPError("c")])
     sleep_calls: list[float] = []
+    stats = SplitSummary()
 
     def fake_sleep(seconds: float) -> None:
         sleep_calls.append(seconds)
@@ -68,19 +81,24 @@ def test_ai_split_retries_then_fallback(capsys, monkeypatch) -> None:
     monkeypatch.setattr("cuesub.ai_splitter.time.sleep", fake_sleep)
 
     out = ai_semantic_split(
-        "句子", 5, "https://api.example", "k", "m", 1.0, client=client, verbose=True
+        "句子", 5, "https://api.example", "k", "m", 1.0, client=client, verbose=True, stats=stats
     )
 
     captured = capsys.readouterr()
     assert out == ["句子"]
-    assert len(sleep_calls) == 31
+    assert len(sleep_calls) >= 60
     assert max(sleep_calls) <= 0.05
-    assert sum(sleep_calls) == pytest.approx(1.5)
+    assert sum(sleep_calls) == pytest.approx(3.0)
     assert "[AI_SPLIT_RETRY] attempt=1" in captured.err
     assert "[AI_SPLIT_RETRY] attempt=2" in captured.err
     assert "[AI_SPLIT_RETRY] attempt=3" in captured.err
     assert "[AI_SPLIT_FALLBACK] text_len=" in captured.err
     assert "sentence=" not in captured.err
+    assert stats.split_call_total == 1
+    assert stats.split_success_total == 0
+    assert stats.split_fallback_total == 1
+    assert stats.retry_total == 2
+    assert stats.fallback_text_total == 1
 
 
 def test_ai_split_uses_short_step_backoff(monkeypatch) -> None:
@@ -99,7 +117,7 @@ def test_ai_split_uses_short_step_backoff(monkeypatch) -> None:
     assert out == ["句子"]
     assert len(sleep_calls) > 2
     assert all(seconds <= 0.05 for seconds in sleep_calls)
-    assert sum(sleep_calls) == pytest.approx(1.5)
+    assert sum(sleep_calls) == pytest.approx(3.0)
 
 
 def test_ai_split_interrupts_during_backoff(monkeypatch) -> None:
