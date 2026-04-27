@@ -24,7 +24,7 @@ def ai_semantic_split(
     api_key: str,
     model: str,
     timeout: float,
-    client: object | None = None,
+    client: httpx.Client | None = None,
 ) -> list[str]:
     if not base_url or not api_key or not model:
         return [text]
