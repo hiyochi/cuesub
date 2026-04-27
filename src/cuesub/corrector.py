@@ -1,16 +1,26 @@
 import json
 import sys
 import time
+from dataclasses import dataclass
 
 import httpx
 
 from cuesub.srt_parser import SrtEntry
 
 
-RETRY_DELAYS = [0.5, 1.0]
+RETRY_DELAYS = [1.0, 2.0]
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 BACKOFF_SLEEP_SLICE = 0.05
 RESPONSE_PREVIEW_LIMIT = 200
+
+
+@dataclass(frozen=True)
+class CorrectionSummary:
+    group_total: int
+    group_success: int
+    group_fallback: int
+    retry_total: int
+    fallback_entry_total: int
 
 
 def parse_hotwords(raw: str) -> list[str]:
@@ -214,18 +224,41 @@ def correct_entries(
     timeout: float,
     client: httpx.Client | None = None,
     verbose: bool = False,
-) -> list[SrtEntry]:
+) -> tuple[list[SrtEntry], CorrectionSummary]:
     groups = group_entries_by_gap(entries, gap)
     if not groups:
-        return []
+        return (
+            [],
+            CorrectionSummary(
+                group_total=0,
+                group_success=0,
+                group_fallback=0,
+                retry_total=0,
+                fallback_entry_total=0,
+            ),
+        )
 
     if not base_url or not api_key or not model:
-        return entries
+        return (
+            entries,
+            CorrectionSummary(
+                group_total=len(groups),
+                group_success=0,
+                group_fallback=len(groups),
+                retry_total=0,
+                fallback_entry_total=len(entries),
+            ),
+        )
 
     owns_client = client is None
     http_client = client or httpx.Client(timeout=timeout)
     try:
         corrected: list[SrtEntry] = []
+        group_success = 0
+        group_fallback = 0
+        retry_total = 0
+        fallback_entry_total = 0
+
         for group in groups:
             current = group
             for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -240,6 +273,7 @@ def correct_entries(
                         timeout=timeout,
                         verbose=verbose,
                     )
+                    group_success += 1
                     break
                 except (
                     httpx.HTTPError,
@@ -255,11 +289,25 @@ def correct_entries(
                         f"[CORRECT_RETRY] attempt={attempt} reason={type(error).__name__}",
                     )
                     if attempt < MAX_ATTEMPTS:
+                        retry_total += 1
                         _interruptible_sleep(RETRY_DELAYS[attempt - 1])
             if current is group:
                 _vlog(verbose, "[CORRECT_FALLBACK] group_fallback=true")
+                group_fallback += 1
+                fallback_entry_total += len(group)
             corrected.extend(current)
-        return corrected
+
+        return (
+            corrected,
+            CorrectionSummary(
+                group_total=len(groups),
+                group_success=group_success,
+                group_fallback=group_fallback,
+                retry_total=retry_total,
+                fallback_entry_total=fallback_entry_total,
+            ),
+        )
     finally:
         if owns_client:
             http_client.close()
+
