@@ -243,6 +243,7 @@ def correct_entries(
                     break
                 except (
                     httpx.HTTPError,
+                    RuntimeError,
                     json.JSONDecodeError,
                     KeyError,
                     IndexError,
