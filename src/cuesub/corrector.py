@@ -1,4 +1,5 @@
 import json
+import sys
 import time
 
 import httpx
@@ -9,6 +10,7 @@ from cuesub.srt_parser import SrtEntry
 RETRY_DELAYS = [0.5, 1.0]
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 BACKOFF_SLEEP_SLICE = 0.05
+RESPONSE_PREVIEW_LIMIT = 200
 
 
 def parse_hotwords(raw: str) -> list[str]:
@@ -49,6 +51,26 @@ def _interruptible_sleep(delay_seconds: float) -> None:
         remaining -= sleep_seconds
 
 
+def _truncate_text(value: str, limit: int = RESPONSE_PREVIEW_LIMIT) -> str:
+    if len(value) <= limit:
+        return value
+    return f"{value[:limit]}..."
+
+
+def _redact_authorization(value: str) -> str:
+    if not value:
+        return value
+    parts = value.split(" ", 1)
+    if len(parts) == 2:
+        return f"{parts[0]} ***"
+    return "***"
+
+
+def _vlog(verbose: bool, message: str) -> None:
+    if verbose:
+        print(message, file=sys.stderr)
+
+
 def _validate_items(items: object, expected_len: int) -> dict[int, str]:
     if not isinstance(items, list) or len(items) != expected_len:
         raise ValueError("invalid items length")
@@ -78,35 +100,53 @@ def _correct_group_once(
     api_key: str,
     model: str,
     http_client: httpx.Client,
+    timeout: float,
+    verbose: bool,
 ) -> tuple[bool, list[SrtEntry]]:
+    payload_data = {
+        "hotwords": hotwords,
+        "items": [
+            {"idx_in_group": idx, "text": entry.text}
+            for idx, entry in enumerate(group)
+        ],
+        "rules": {
+            "same_length": True,
+            "preserve_order": True,
+            "no_empty": True,
+        },
+    }
     payload = {
         "model": model,
         "messages": [
             {
                 "role": "user",
-                "content": json.dumps(
-                    {
-                        "hotwords": hotwords,
-                        "items": [
-                            {"idx_in_group": idx, "text": entry.text}
-                            for idx, entry in enumerate(group)
-                        ],
-                        "rules": {
-                            "same_length": True,
-                            "preserve_order": True,
-                            "no_empty": True,
-                        },
-                    },
-                    ensure_ascii=False,
-                ),
+                "content": json.dumps(payload_data, ensure_ascii=False),
             }
         ],
     }
 
+    url = base_url.rstrip("/") + "/chat/completions"
+    auth_header = f"Bearer {api_key}"
+    _vlog(
+        verbose,
+        (
+            f"[CORRECT_REQUEST] url={url} timeout={timeout} "
+            f"authorization={_redact_authorization(auth_header)} model={model} "
+            f"group_size={len(group)} hotwords_count={len(hotwords)} "
+            f"text_total_len={sum(len(entry.text) for entry in group)}"
+        ),
+    )
+
+    start = time.perf_counter()
     response = http_client.post(
-        base_url.rstrip("/") + "/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}"},
+        url,
+        headers={"Authorization": auth_header},
         json=payload,
+    )
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    _vlog(
+        verbose,
+        f"[CORRECT_RESPONSE] status={response.status_code} elapsed_ms={elapsed_ms} response_len={len(response.text)}",
     )
     response.raise_for_status()
     content = response.json()["choices"][0]["message"]["content"]
@@ -128,6 +168,7 @@ def correct_group_with_ai(
     model: str,
     timeout: float,
     client: httpx.Client | None = None,
+    verbose: bool = False,
 ) -> list[SrtEntry]:
     if not base_url or not api_key or not model:
         return group
@@ -143,11 +184,20 @@ def correct_group_with_ai(
                 api_key=api_key,
                 model=model,
                 http_client=http_client,
+                timeout=timeout,
+                verbose=verbose,
             )
             return corrected
         except KeyboardInterrupt:
             raise
-        except Exception:
+        except (
+            httpx.HTTPError,
+            json.JSONDecodeError,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+        ):
             return group
     finally:
         if owns_client:
@@ -163,6 +213,7 @@ def correct_entries(
     model: str,
     timeout: float,
     client: httpx.Client | None = None,
+    verbose: bool = False,
 ) -> list[SrtEntry]:
     groups = group_entries_by_gap(entries, gap)
     if not groups:
@@ -186,16 +237,28 @@ def correct_entries(
                         api_key=api_key,
                         model=model,
                         http_client=http_client,
+                        timeout=timeout,
+                        verbose=verbose,
                     )
                     break
-                except KeyboardInterrupt:
-                    raise
-                except Exception:
+                except (
+                    httpx.HTTPError,
+                    json.JSONDecodeError,
+                    KeyError,
+                    IndexError,
+                    TypeError,
+                    ValueError,
+                ) as error:
+                    _vlog(
+                        verbose,
+                        f"[CORRECT_RETRY] attempt={attempt} reason={type(error).__name__}",
+                    )
                     if attempt < MAX_ATTEMPTS:
                         _interruptible_sleep(RETRY_DELAYS[attempt - 1])
+            if current is group:
+                _vlog(verbose, "[CORRECT_FALLBACK] group_fallback=true")
             corrected.extend(current)
         return corrected
     finally:
         if owns_client:
             http_client.close()
-

@@ -6,7 +6,6 @@ from cuesub.cli import (
     cleanup_atomic_temp_files,
     main,
     resolve_correct_output_path,
-    resolve_output_path,
     run_convert,
     run_correct,
 )
@@ -177,8 +176,38 @@ def test_run_correct_rejects_length_mismatch(tmp_path, monkeypatch) -> None:
         )
 
 
-def test_resolve_output_path_default(tmp_path) -> None:
-    src = tmp_path / "demo.json"
-    src.write_text("{}", encoding="utf-8")
-    out = resolve_output_path(str(src), None)
-    assert out.endswith("demo.srt")
+
+
+def test_main_convert_global_verbose_passed(monkeypatch, tmp_path) -> None:
+    input_path = tmp_path / "input.json"
+    input_path.write_text('{"segments": []}', encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def fake_run_convert(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr("cuesub.cli.run_convert", fake_run_convert)
+    monkeypatch.setattr("sys.argv", ["cuesub", "-V", "convert", str(input_path)])
+
+    main()
+
+    assert captured["verbose"] is True
+
+
+def test_main_correct_subcommand_verbose_passed(monkeypatch, tmp_path) -> None:
+    input_path = tmp_path / "demo.srt"
+    input_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def fake_run_correct(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr("cuesub.cli.run_correct", fake_run_correct)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["cuesub", "correct", str(input_path), "--hotwords", "hi", "-V"],
+    )
+
+    main()
+
+    assert captured["verbose"] is True

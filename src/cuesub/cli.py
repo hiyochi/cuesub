@@ -33,6 +33,7 @@ def run_convert(
     api_key: str,
     model: str,
     timeout: float,
+    verbose: bool = False,
 ) -> None:
     segments = load_segments(input_path)
     cues: list[Cue] = []
@@ -43,7 +44,15 @@ def run_convert(
         for part in base_parts:
             if len(part) > max_len:
                 final_parts.extend(
-                    ai_semantic_split(part, max_len, base_url, api_key, model, timeout)
+                    ai_semantic_split(
+                        part,
+                        max_len,
+                        base_url,
+                        api_key,
+                        model,
+                        timeout,
+                        verbose=verbose,
+                    )
                 )
             else:
                 final_parts.append(part)
@@ -75,6 +84,7 @@ def run_correct(
     model: str,
     timeout: float,
     overwrite: bool,
+    verbose: bool = False,
 ) -> None:
     if gap <= 0:
         raise ValueError("gap must be > 0")
@@ -97,6 +107,7 @@ def run_correct(
         api_key=api_key,
         model=model,
         timeout=timeout,
+        verbose=verbose,
     )
 
     if len(corrected) != len(entries):
@@ -130,10 +141,12 @@ def resolve_correct_output_path(input_path: str, output_path: str | None) -> str
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cuesub")
+    parser.add_argument("-V", "--verbose", action="store_true", dest="global_verbose")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     convert = sub.add_parser("convert")
     convert.add_argument("input")
+    convert.add_argument("-V", "--verbose", action="store_true", dest="command_verbose")
     convert.add_argument("-o", "--output", default=None)
     convert.add_argument("--max-len", type=int, default=80)
     convert.add_argument("--base-url", default=None)
@@ -144,6 +157,7 @@ def main() -> None:
     correct = sub.add_parser("correct")
     correct.add_argument("input")
     correct.add_argument("--hotwords", required=True)
+    correct.add_argument("-V", "--verbose", action="store_true", dest="command_verbose")
     correct.add_argument("-o", "--output", default=None)
     correct.add_argument("--gap", type=float, default=1.5)
     correct.add_argument("--overwrite", action="store_true")
@@ -153,6 +167,7 @@ def main() -> None:
     correct.add_argument("--timeout", type=float, default=None)
 
     args = parser.parse_args()
+    verbose = bool(getattr(args, "global_verbose", False) or getattr(args, "command_verbose", False))
 
     if args.cmd == "convert":
         cfg = load_config(
@@ -175,6 +190,7 @@ def main() -> None:
                 api_key=cfg.api_key,
                 model=cfg.model,
                 timeout=cfg.timeout,
+                verbose=verbose,
             )
         except KeyboardInterrupt:
             cleanup_atomic_temp_files(output_path)
@@ -202,9 +218,11 @@ def main() -> None:
             model=cfg.model,
             timeout=cfg.timeout,
             overwrite=bool(args.overwrite),
+            verbose=verbose,
         )
     except KeyboardInterrupt:
         cleanup_atomic_temp_files(output_path)
         raise SystemExit(130) from None
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+
