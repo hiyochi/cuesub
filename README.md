@@ -8,7 +8,7 @@
 - 先按停顿标点切分句子：`,，、.。!?！？;；`。
 - 保持成对标点完整性（如 `()（）""“”`）。
 - 子句超过长度上限时，才调用 OpenAI 兼容接口做语义切分。
-- AI 切分失败时指数退避重试 3 次，最终回退原子句并输出 `stdout` 日志。
+- AI 切分失败时指数退避重试（退避为 `1.0s`、`2.0s`，共 3 次尝试），最终回退原子句。
 - 使用 `words` 做时间对齐；无法精准匹配时使用 `RapidFuzz` 模糊匹配。
 - 允许相邻字幕时间重叠。
 - 输出文本会自动 `trim`（去除左右空白）。
@@ -106,12 +106,28 @@ CUESUB_API_KEY=your_api_key
 CUESUB_MODEL=gpt-4o-mini
 ```
 
-当 `base_url / api_key / model` 任一缺失时：
+## 命令结束汇总输出
 
-- `convert` 的超长子句不会调用 AI，直接回退为原子句。
-- `correct` 会跳过 AI 修正并保持原文输出。
+`convert` 与 `correct` 在命令结束时都会向 `stdout` 输出人类可读汇总（与 `verbose` 无关）。
 
-## 输入 JSON 要求
+### correct 汇总字段
+
+- `[SUMMARY] command=correct`
+- `groups`：分组总数。
+- `group_success`：AI 修正成功的分组数。
+- `group_fallback`：回退原文的分组数。
+- `retries`：总重试次数。
+- `fallback_entries`：回退分组包含的条目总数。
+
+### convert 汇总字段
+
+- `[SUMMARY] command=convert`
+- `split_calls`：触发 AI 语义切分的调用次数。
+- `split_success`：AI 切分成功次数。
+- `split_fallback`：回退原文次数。
+- `retries`：总重试次数。
+- `fallback_texts`：回退原文文本数量。
+
 
 仅使用 `segments`，每个元素至少应包含：
 

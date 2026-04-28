@@ -1,4 +1,3 @@
-import os
 
 from cuesub.config import load_config
 
