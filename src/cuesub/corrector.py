@@ -98,11 +98,16 @@ def _validate_items(items: object, expected_len: int) -> dict[int, str]:
         raise ValueError("invalid items length")
 
     normalized: dict[int, str] = {}
-    for item in items:
-        if not isinstance(item, dict):
+    for item_obj in items:
+        if not isinstance(item_obj, dict):
             raise ValueError("invalid item")
-        idx = int(item["idx_in_group"])
-        text = str(item["text"]).strip()
+        item = cast(dict[str, object], item_obj)
+        idx_value = item.get("idx_in_group")
+        if not isinstance(idx_value, int | str):
+            raise ValueError("invalid idx")
+        idx = int(idx_value)
+        text_value = item.get("text")
+        text = str(text_value).strip()
         if not text:
             raise ValueError("empty text")
         if idx < 0 or idx >= expected_len or idx in normalized:
@@ -174,12 +179,14 @@ def _correct_group_once(
     choices = content_obj.get("choices") if isinstance(content_obj, dict) else None
     if not isinstance(choices, list) or not choices:
         raise ValueError("invalid response")
-    first_choice = choices[0]
-    if not isinstance(first_choice, dict):
+    first_choice_obj = choices[0]
+    if not isinstance(first_choice_obj, dict):
         raise ValueError("invalid response")
-    message = first_choice.get("message")
-    if not isinstance(message, dict):
+    first_choice = cast(dict[str, object], first_choice_obj)
+    message_obj = first_choice.get("message")
+    if not isinstance(message_obj, dict):
         raise ValueError("invalid response")
+    message = cast(dict[str, object], message_obj)
     content = message.get("content")
     if not isinstance(content, str):
         raise ValueError("invalid response")

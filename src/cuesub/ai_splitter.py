@@ -154,12 +154,14 @@ def ai_semantic_split(
                 choices = content_obj.get("choices") if isinstance(content_obj, dict) else None
                 if not isinstance(choices, list) or not choices:
                     raise ValueError("invalid response")
-                first_choice = choices[0]
-                if not isinstance(first_choice, dict):
+                first_choice_obj = choices[0]
+                if not isinstance(first_choice_obj, dict):
                     raise ValueError("invalid response")
-                message = first_choice.get("message")
-                if not isinstance(message, dict):
+                first_choice = cast(dict[str, object], first_choice_obj)
+                message_obj = first_choice.get("message")
+                if not isinstance(message_obj, dict):
                     raise ValueError("invalid response")
+                message = cast(dict[str, object], message_obj)
                 content = message.get("content")
                 if not isinstance(content, str):
                     raise ValueError("invalid response")
