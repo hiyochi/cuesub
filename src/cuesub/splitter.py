@@ -1,4 +1,4 @@
-PAUSE = set(",，、.。!?！？;；")
+PAUSE = set(".。!?！？;；")
 OPEN_TO_CLOSE = {"(": ")", "（": "）", '"': '"', "“": "”"}
 CLOSE_SET = set(OPEN_TO_CLOSE.values())
 

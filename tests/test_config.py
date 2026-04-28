@@ -60,7 +60,7 @@ def test_load_config_falls_back_to_defaults(monkeypatch, tmp_path) -> None:
     )
 
     assert cfg.max_len == 80
-    assert cfg.timeout == 15.0
+    assert cfg.timeout == 60
     assert cfg.base_url == ""
     assert cfg.api_key == ""
     assert cfg.model == ""

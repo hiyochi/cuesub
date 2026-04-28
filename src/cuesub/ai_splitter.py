@@ -10,7 +10,6 @@ import httpx
 RETRY_DELAYS = [1.0, 2.0]
 BACKOFF_SLEEP_SLICE = 0.05
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
-RESPONSE_PREVIEW_LIMIT = 200
 
 
 class ResponseLike(Protocol):
@@ -61,10 +60,24 @@ def _interruptible_sleep(delay_seconds: float) -> None:
         remaining -= sleep_seconds
 
 
-def _truncate_text(value: str, limit: int = RESPONSE_PREVIEW_LIMIT) -> str:
-    if len(value) <= limit:
-        return value
-    return f"{value[:limit]}..."
+def _try_get_content(response: ResponseLike) -> str | None:
+    try:
+        obj = response.json()
+        if not isinstance(obj, dict):
+            return None
+        choices = obj.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return None
+        first = cast(dict[str, object], choices[0]) if isinstance(choices[0], dict) else None
+        if first is None:
+            return None
+        msg = cast(dict[str, object], first.get("message")) if isinstance(first.get("message"), dict) else None
+        if msg is None:
+            return None
+        content = msg.get("content")
+        return str(content) if isinstance(content, str) else None
+    except Exception:
+        return None
 
 
 def _redact_authorization(value: str) -> str:
@@ -132,7 +145,7 @@ def ai_semantic_split(
                     (
                         f"[AI_SPLIT_REQUEST] url={url} timeout={timeout} "
                         f"authorization={redacted_auth} model={model} "
-                        f"max_len={max_len} text_len={len(text)}"
+                        f"max_len={max_len} text={text}"
                     ),
                 )
                 start = time.perf_counter()
@@ -142,11 +155,13 @@ def ai_semantic_split(
                     json=payload,
                 )
                 elapsed_ms = int((time.perf_counter() - start) * 1000)
+                log_body = _try_get_content(response) or response.text
                 _vlog(
                     verbose,
                     (
                         f"[AI_SPLIT_RESPONSE] status={response.status_code} "
-                        f"elapsed_ms={elapsed_ms} response_len={len(response.text)}"
+                        f"elapsed_ms={elapsed_ms} "
+                        f"body={log_body}"
                     ),
                 )
                 response.raise_for_status()
@@ -165,7 +180,11 @@ def ai_semantic_split(
                 content = message.get("content")
                 if not isinstance(content, str):
                     raise ValueError("invalid response")
-                parts = json.loads(content)
+                stripped = content.strip()
+                if stripped.startswith("```"):
+                    stripped = stripped.split("\n", 1)[-1]
+                    stripped = stripped.rsplit("```", 1)[0].strip()
+                parts = json.loads(stripped)
                 if not isinstance(parts, list) or not parts:
                     raise ValueError("empty split")
                 normalized = [str(x).strip() for x in parts if str(x).strip()]

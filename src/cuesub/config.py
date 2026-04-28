@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 @dataclass(frozen=True)
 class Config:
     max_len: int = 80
-    timeout: float = 15.0
+    timeout: float = 60
     base_url: str = ""
     api_key: str = ""
     model: str = ""
@@ -29,7 +29,7 @@ def load_config(cli_args: dict) -> Config:
     load_dotenv()
     return Config(
         max_len=int(_pick(cli_args, "max_len", "CUESUB_MAX_LEN", 80)),
-        timeout=float(_pick(cli_args, "timeout", "CUESUB_TIMEOUT", 15.0)),
+        timeout=float(_pick(cli_args, "timeout", "CUESUB_TIMEOUT", 60)),
         base_url=str(_pick(cli_args, "base_url", "CUESUB_BASE_URL", "")),
         api_key=str(_pick(cli_args, "api_key", "CUESUB_API_KEY", "")),
         model=str(_pick(cli_args, "model", "CUESUB_MODEL", "")),

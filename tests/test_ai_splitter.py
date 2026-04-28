@@ -165,15 +165,9 @@ def test_ai_split_retries_when_model_returns_only_blank_parts() -> None:
     assert client.calls == 3
 
 
-def test_ai_split_verbose_logs_redacted_and_truncated(capsys) -> None:
-    long_body = "z" * 300
+def test_ai_split_verbose_logs_request_and_response(capsys) -> None:
     client = DummyClient(
-        [
-            DummyResponse(
-                {"choices": [{"message": {"content": '["ok"]'}}]},
-                text=long_body,
-            )
-        ]
+        [DummyResponse({"choices": [{"message": {"content": '["ok"]'}}]})]
     )
 
     out = ai_semantic_split(
@@ -195,8 +189,9 @@ def test_ai_split_verbose_logs_redacted_and_truncated(capsys) -> None:
     assert "elapsed_ms=" in logs
     assert "Bearer ***" in logs
     assert "secret-key" not in logs
-    assert "text_len=" in logs
-    assert "response_len=" in logs
+    # 请求日志含输入文本，响应日志含解析出的 content
+    assert "text=句子" in logs
+    assert '["ok"]' in logs
 
 
 def test_ai_split_no_verbose_has_no_diagnostic_logs(capsys) -> None:
@@ -220,7 +215,7 @@ def test_ai_split_no_verbose_has_no_diagnostic_logs(capsys) -> None:
     assert "AI_SPLIT" not in logs
 
 
-def test_ai_split_verbose_request_does_not_leak_text_content(capsys) -> None:
+def test_ai_split_verbose_request_logs_input_text(capsys) -> None:
     client = DummyClient(
         [DummyResponse({"choices": [{"message": {"content": '["ok"]'}}]})]
     )
@@ -237,6 +232,5 @@ def test_ai_split_verbose_request_does_not_leak_text_content(capsys) -> None:
     )
 
     logs = capsys.readouterr().err
-    assert "敏感内容" not in logs
+    assert "text=敏感内容" in logs
     assert "Text:" not in logs
-    assert "text_len=" in logs
