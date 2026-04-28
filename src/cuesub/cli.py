@@ -1,10 +1,10 @@
 import argparse
-from dataclasses import dataclass
+import inspect
 from pathlib import Path
 
 from atomicwrites import atomic_write
 
-from cuesub.ai_splitter import ai_semantic_split
+from cuesub.ai_splitter import SplitSummary, ai_semantic_split
 from cuesub.aligner import align_sentences_to_words
 from cuesub.config import load_config
 from cuesub.corrector import correct_entries, group_entries_by_gap, parse_hotwords
@@ -12,25 +12,7 @@ from cuesub.models import Cue
 from cuesub.parser import load_segments
 from cuesub.splitter import split_by_punctuation
 from cuesub.srt import render_srt
-from cuesub.srt_parser import parse_srt, render_srt_entries
-
-
-@dataclass
-class SplitSummary:
-    split_call_total: int = 0
-    split_success_total: int = 0
-    split_fallback_total: int = 0
-    retry_total: int = 0
-    fallback_text_total: int = 0
-
-
-@dataclass
-class CorrectSummary:
-    group_total: int = 0
-    group_success: int = 0
-    group_fallback: int = 0
-    retry_total: int = 0
-    fallback_entry_total: int = 0
+from cuesub.srt_parser import SrtEntry, parse_srt, render_srt_entries
 
 
 def cleanup_atomic_temp_files(output_path: str) -> None:
@@ -42,6 +24,79 @@ def cleanup_atomic_temp_files(output_path: str) -> None:
     for candidate in temp_candidates:
         if candidate.exists() and candidate.is_file():
             candidate.unlink()
+
+
+def _accepts_keyword_argument(func: object, keyword: str) -> bool:
+    signature = inspect.signature(func)
+    if keyword in signature.parameters:
+        return True
+    return any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    )
+
+
+def _print_convert_summary(summary: SplitSummary) -> None:
+    print("[SUMMARY] command=convert")
+    print(
+        "[SUMMARY] "
+        f"split_calls={summary.split_call_total} "
+        f"split_success={summary.split_success_total} "
+        f"split_fallback={summary.split_fallback_total} "
+        f"retries={summary.retry_total} "
+        f"fallback_texts={summary.fallback_text_total}"
+    )
+
+
+def _build_legacy_correct_summary(entries: list[SrtEntry], gap: float) -> dict[str, int]:
+    group_total = len(group_entries_by_gap(entries, gap))
+    return {
+        "group_total": group_total,
+        "group_success": group_total,
+        "group_fallback": 0,
+        "retry_total": 0,
+        "fallback_entry_total": 0,
+    }
+
+
+def _normalize_correct_summary(
+    summary: object, entries: list[SrtEntry], gap: float
+) -> dict[str, int]:
+    default_summary = _build_legacy_correct_summary(entries, gap)
+
+    return {
+        "group_total": int(
+            getattr(summary, "group_total", default_summary["group_total"])
+        ),
+        "group_success": int(
+            getattr(summary, "group_success", default_summary["group_success"])
+        ),
+        "group_fallback": int(
+            getattr(summary, "group_fallback", default_summary["group_fallback"])
+        ),
+        "retry_total": int(
+            getattr(summary, "retry_total", default_summary["retry_total"])
+        ),
+        "fallback_entry_total": int(
+            getattr(
+                summary,
+                "fallback_entry_total",
+                default_summary["fallback_entry_total"],
+            )
+        ),
+    }
+
+
+def _print_correct_summary(summary: dict[str, int]) -> None:
+    print("[SUMMARY] command=correct")
+    print(
+        "[SUMMARY] "
+        f"groups={summary['group_total']} "
+        f"group_success={summary['group_success']} "
+        f"group_fallback={summary['group_fallback']} "
+        f"retries={summary['retry_total']} "
+        f"fallback_entries={summary['fallback_entry_total']}"
+    )
 
 
 def run_convert(
@@ -57,36 +112,27 @@ def run_convert(
     segments = load_segments(input_path)
     cues: list[Cue] = []
     split_summary = SplitSummary()
+    splitter_supports_stats = _accepts_keyword_argument(ai_semantic_split, "stats")
 
     for segment in segments:
         base_parts = split_by_punctuation(segment.text.strip())
         final_parts: list[str] = []
         for part in base_parts:
             if len(part) > max_len:
-                try:
-                    split_parts = ai_semantic_split(
+                splitter_kwargs = {"verbose": verbose}
+                if splitter_supports_stats:
+                    splitter_kwargs["stats"] = split_summary
+                final_parts.extend(
+                    ai_semantic_split(
                         part,
                         max_len,
                         base_url,
                         api_key,
                         model,
                         timeout,
-                        verbose=verbose,
-                        stats=split_summary,
+                        **splitter_kwargs,
                     )
-                except TypeError as error:
-                    if "stats" not in str(error):
-                        raise
-                    split_parts = ai_semantic_split(
-                        part,
-                        max_len,
-                        base_url,
-                        api_key,
-                        model,
-                        timeout,
-                        verbose=verbose,
-                    )
-                final_parts.extend(split_parts)
+                )
             else:
                 final_parts.append(part)
 
@@ -106,15 +152,7 @@ def run_convert(
     ) as f:
         f.write(output)
 
-    print("[SUMMARY] command=convert")
-    print(
-        "[SUMMARY] "
-        f"split_calls={split_summary.split_call_total} "
-        f"split_success={split_summary.split_success_total} "
-        f"split_fallback={split_summary.split_fallback_total} "
-        f"retries={split_summary.retry_total} "
-        f"fallback_texts={split_summary.fallback_text_total}"
-    )
+    _print_convert_summary(split_summary)
 
 
 def run_correct(
@@ -153,28 +191,16 @@ def run_correct(
         verbose=verbose,
     )
 
-    default_summary = CorrectSummary(group_total=len(group_entries_by_gap(entries, gap)))
     if isinstance(corrected_result, tuple):
-        corrected, summary = corrected_result
-        run_summary = CorrectSummary(
-            group_total=getattr(summary, "group_total", default_summary.group_total),
-            group_success=getattr(summary, "group_success", default_summary.group_success),
-            group_fallback=getattr(summary, "group_fallback", default_summary.group_fallback),
-            retry_total=getattr(summary, "retry_total", default_summary.retry_total),
-            fallback_entry_total=getattr(
-                summary,
-                "fallback_entry_total",
-                default_summary.fallback_entry_total,
-            ),
-        )
+        corrected_entries, summary = corrected_result
     else:
-        corrected = corrected_result
-        run_summary = default_summary
+        corrected_entries = corrected_result
+        summary = _build_legacy_correct_summary(entries, gap)
 
-    if len(corrected) != len(entries):
+    if len(corrected_entries) != len(entries):
         raise ValueError("corrected entries length mismatch")
 
-    output = render_srt_entries(corrected)
+    output = render_srt_entries(corrected_entries)
     with atomic_write(
         output_file,
         mode="w",
@@ -185,15 +211,7 @@ def run_correct(
     ) as f:
         f.write(output)
 
-    print("[SUMMARY] command=correct")
-    print(
-        "[SUMMARY] "
-        f"groups={run_summary.group_total} "
-        f"group_success={run_summary.group_success} "
-        f"group_fallback={run_summary.group_fallback} "
-        f"retries={run_summary.retry_total} "
-        f"fallback_entries={run_summary.fallback_entry_total}"
-    )
+    _print_correct_summary(_normalize_correct_summary(summary, entries, gap))
 
 
 def resolve_output_path(input_path: str, output_path: str | None) -> str:
@@ -238,7 +256,10 @@ def main() -> None:
     correct.add_argument("--timeout", type=float, default=None)
 
     args = parser.parse_args()
-    verbose = bool(getattr(args, "global_verbose", False) or getattr(args, "command_verbose", False))
+    verbose = bool(
+        getattr(args, "global_verbose", False)
+        or getattr(args, "command_verbose", False)
+    )
 
     if args.cmd == "convert":
         cfg = load_config(
@@ -297,3 +318,6 @@ def main() -> None:
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
+
+if __name__ == "__main__":
+    main()
