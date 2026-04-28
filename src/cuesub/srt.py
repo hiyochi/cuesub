@@ -2,7 +2,7 @@ from cuesub.models import Cue
 
 
 def format_timestamp(seconds: float) -> str:
-    ms = int(round(seconds * 1000))
+    ms = round(seconds * 1000)
     hh = ms // 3_600_000
     ms = ms % 3_600_000
     mm = ms // 60_000

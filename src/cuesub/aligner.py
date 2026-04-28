@@ -36,7 +36,7 @@ def align_sentences_to_words(
                 joined = ""
                 for j in range(i, len(words)):
                     joined = (joined + " " + norm_words[j]).strip()
-                    score = float(fuzz.ratio(target, joined))
+                    score = fuzz.ratio(target, joined)
                     if score > best_score:
                         best_score = score
                         best_pair = (i, j)
