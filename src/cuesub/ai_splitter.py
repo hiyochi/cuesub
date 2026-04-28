@@ -3,6 +3,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from threading import Lock
+from typing import Protocol, cast
 
 import httpx
 
@@ -10,6 +11,19 @@ RETRY_DELAYS = [1.0, 2.0]
 BACKOFF_SLEEP_SLICE = 0.05
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 RESPONSE_PREVIEW_LIMIT = 200
+
+
+class ResponseLike(Protocol):
+    status_code: int
+    text: str
+
+    def raise_for_status(self) -> None: ...
+
+    def json(self) -> dict[str, object]: ...
+
+
+class HttpClientLike(Protocol):
+    def post(self, *_args: object, **_kwargs: object) -> ResponseLike: ...
 
 
 @dataclass
@@ -74,7 +88,7 @@ def ai_semantic_split(
     api_key: str,
     model: str,
     timeout: float,
-    client: httpx.Client | None = None,
+    client: HttpClientLike | None = None,
     verbose: bool = False,
     stats: SplitSummary | None = None,
 ) -> list[str]:
@@ -100,8 +114,12 @@ def ai_semantic_split(
         ],
     }
 
-    owns_client = client is None
-    http_client = client or httpx.Client(timeout=timeout)
+    created_client: httpx.Client | None = None
+    if client is None:
+        created_client = httpx.Client(timeout=timeout)
+        http_client: HttpClientLike = cast(HttpClientLike, created_client)
+    else:
+        http_client = client
     url = base_url.rstrip("/") + "/chat/completions"
 
     try:
@@ -132,7 +150,19 @@ def ai_semantic_split(
                     ),
                 )
                 response.raise_for_status()
-                content = response.json()["choices"][0]["message"]["content"]
+                content_obj = response.json()
+                choices = content_obj.get("choices") if isinstance(content_obj, dict) else None
+                if not isinstance(choices, list) or not choices:
+                    raise ValueError("invalid response")
+                first_choice = choices[0]
+                if not isinstance(first_choice, dict):
+                    raise ValueError("invalid response")
+                message = first_choice.get("message")
+                if not isinstance(message, dict):
+                    raise ValueError("invalid response")
+                content = message.get("content")
+                if not isinstance(content, str):
+                    raise ValueError("invalid response")
                 parts = json.loads(content)
                 if not isinstance(parts, list) or not parts:
                     raise ValueError("empty split")
@@ -161,8 +191,8 @@ def ai_semantic_split(
                         stats.add_retry()
                     _interruptible_sleep(RETRY_DELAYS[attempt - 1])
     finally:
-        if owns_client:
-            http_client.close()
+        if created_client is not None:
+            created_client.close()
 
     if stats is not None:
         stats.add_split_fallback()

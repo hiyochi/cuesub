@@ -2,6 +2,7 @@ import json
 import sys
 import time
 from dataclasses import dataclass
+from typing import Protocol, cast
 
 import httpx
 
@@ -11,6 +12,18 @@ RETRY_DELAYS = [1.0, 2.0]
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 BACKOFF_SLEEP_SLICE = 0.05
 RESPONSE_PREVIEW_LIMIT = 200
+
+class ResponseLike(Protocol):
+    status_code: int
+    text: str
+
+    def raise_for_status(self) -> None: ...
+
+    def json(self) -> dict[str, object]: ...
+
+
+class HttpClientLike(Protocol):
+    def post(self, *_args: object, **_kwargs: object) -> ResponseLike: ...
 
 
 @dataclass(frozen=True)
@@ -108,7 +121,7 @@ def _correct_group_once(
     base_url: str,
     api_key: str,
     model: str,
-    http_client: httpx.Client,
+    http_client: HttpClientLike,
     timeout: float,
     verbose: bool,
 ) -> tuple[bool, list[SrtEntry]]:
@@ -157,7 +170,19 @@ def _correct_group_once(
         f"[CORRECT_RESPONSE] status={response.status_code} elapsed_ms={elapsed_ms} response_len={len(response.text)}",
     )
     response.raise_for_status()
-    content = response.json()["choices"][0]["message"]["content"]
+    content_obj = response.json()
+    choices = content_obj.get("choices") if isinstance(content_obj, dict) else None
+    if not isinstance(choices, list) or not choices:
+        raise ValueError("invalid response")
+    first_choice = choices[0]
+    if not isinstance(first_choice, dict):
+        raise ValueError("invalid response")
+    message = first_choice.get("message")
+    if not isinstance(message, dict):
+        raise ValueError("invalid response")
+    content = message.get("content")
+    if not isinstance(content, str):
+        raise ValueError("invalid response")
     data = json.loads(content)
     mapped = _validate_items(data["items"], len(group))
 
@@ -175,14 +200,18 @@ def correct_group_with_ai(
     api_key: str,
     model: str,
     timeout: float,
-    client: httpx.Client | None = None,
+    client: HttpClientLike | None = None,
     verbose: bool = False,
 ) -> list[SrtEntry]:
     if not base_url or not api_key or not model:
         return group
 
-    owns_client = client is None
-    http_client = client or httpx.Client(timeout=timeout)
+    created_client: httpx.Client | None = None
+    if client is None:
+        created_client = httpx.Client(timeout=timeout)
+        http_client: HttpClientLike = cast(HttpClientLike, created_client)
+    else:
+        http_client = client
     try:
         try:
             _, corrected = _correct_group_once(
@@ -208,8 +237,8 @@ def correct_group_with_ai(
         ):
             return group
     finally:
-        if owns_client:
-            http_client.close()
+        if created_client is not None:
+            created_client.close()
 
 
 def correct_entries(
@@ -220,7 +249,7 @@ def correct_entries(
     api_key: str,
     model: str,
     timeout: float,
-    client: httpx.Client | None = None,
+    client: HttpClientLike | None = None,
     verbose: bool = False,
 ) -> tuple[list[SrtEntry], CorrectionSummary]:
     groups = group_entries_by_gap(entries, gap)
@@ -248,8 +277,12 @@ def correct_entries(
             ),
         )
 
-    owns_client = client is None
-    http_client = client or httpx.Client(timeout=timeout)
+    created_client: httpx.Client | None = None
+    if client is None:
+        created_client = httpx.Client(timeout=timeout)
+        http_client: HttpClientLike = cast(HttpClientLike, created_client)
+    else:
+        http_client = client
     try:
         corrected: list[SrtEntry] = []
         group_success = 0
@@ -306,5 +339,5 @@ def correct_entries(
             ),
         )
     finally:
-        if owns_client:
-            http_client.close()
+        if created_client is not None:
+            created_client.close()

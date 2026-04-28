@@ -1,5 +1,6 @@
 import argparse
 import inspect
+from collections.abc import Callable
 from pathlib import Path
 
 from atomicwrites import atomic_write
@@ -26,7 +27,7 @@ def cleanup_atomic_temp_files(output_path: str) -> None:
             candidate.unlink()
 
 
-def _accepts_keyword_argument(func: object, keyword: str) -> bool:
+def _accepts_keyword_argument(func: Callable[..., object], keyword: str) -> bool:
     signature = inspect.signature(func)
     if keyword in signature.parameters:
         return True
@@ -121,20 +122,31 @@ def run_convert(
         final_parts: list[str] = []
         for part in base_parts:
             if len(part) > max_len:
-                splitter_kwargs = {"verbose": verbose}
                 if splitter_supports_stats:
-                    splitter_kwargs["stats"] = split_summary
-                final_parts.extend(
-                    ai_semantic_split(
-                        part,
-                        max_len,
-                        base_url,
-                        api_key,
-                        model,
-                        timeout,
-                        **splitter_kwargs,
+                    final_parts.extend(
+                        ai_semantic_split(
+                            part,
+                            max_len,
+                            base_url,
+                            api_key,
+                            model,
+                            timeout,
+                            verbose=verbose,
+                            stats=split_summary,
+                        )
                     )
-                )
+                else:
+                    final_parts.extend(
+                        ai_semantic_split(
+                            part,
+                            max_len,
+                            base_url,
+                            api_key,
+                            model,
+                            timeout,
+                            verbose=verbose,
+                        )
+                    )
             else:
                 final_parts.append(part)
 
