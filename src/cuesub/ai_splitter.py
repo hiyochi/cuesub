@@ -1,10 +1,10 @@
 import json
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import Lock
 
 import httpx
-
 
 RETRY_DELAYS = [1.0, 2.0]
 BACKOFF_SLEEP_SLICE = 0.05
@@ -19,6 +19,24 @@ class SplitSummary:
     split_fallback_total: int = 0
     retry_total: int = 0
     fallback_text_total: int = 0
+    _lock: Lock = field(default_factory=Lock, repr=False)
+
+    def add_split_call(self) -> None:
+        with self._lock:
+            self.split_call_total += 1
+
+    def add_split_success(self) -> None:
+        with self._lock:
+            self.split_success_total += 1
+
+    def add_retry(self) -> None:
+        with self._lock:
+            self.retry_total += 1
+
+    def add_split_fallback(self) -> None:
+        with self._lock:
+            self.split_fallback_total += 1
+            self.fallback_text_total += 1
 
 
 def _interruptible_sleep(delay_seconds: float) -> None:
@@ -64,7 +82,7 @@ def ai_semantic_split(
         return [text]
 
     if stats is not None:
-        stats.split_call_total += 1
+        stats.add_split_call()
 
     payload = {
         "model": model,
@@ -122,7 +140,7 @@ def ai_semantic_split(
                 if not normalized:
                     raise ValueError("empty split")
                 if stats is not None:
-                    stats.split_success_total += 1
+                    stats.add_split_success()
                 return normalized
             except KeyboardInterrupt:
                 raise
@@ -140,15 +158,13 @@ def ai_semantic_split(
                 )
                 if attempt < MAX_ATTEMPTS:
                     if stats is not None:
-                        stats.retry_total += 1
+                        stats.add_retry()
                     _interruptible_sleep(RETRY_DELAYS[attempt - 1])
     finally:
         if owns_client:
             http_client.close()
 
     if stats is not None:
-        stats.split_fallback_total += 1
-        stats.fallback_text_total += 1
+        stats.add_split_fallback()
     _vlog(verbose, f"[AI_SPLIT_FALLBACK] text_len={len(text)}")
     return [text]
-

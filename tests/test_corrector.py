@@ -206,11 +206,7 @@ def test_correct_group_with_ai_propagates_keyboard_interrupt() -> None:
 def test_correct_entries_verbose_logs_redacted_and_truncated(capsys) -> None:
     payload = {
         "choices": [
-            {
-                "message": {
-                    "content": '{"items":[{"idx_in_group":0,"text":"ok"}]}'
-                }
-            }
+            {"message": {"content": '{"items":[{"idx_in_group":0,"text":"ok"}]}'}}
         ]
     }
     entries = [SrtEntry(index=1, start=0.0, end=1.0, text="bad")]
@@ -252,11 +248,7 @@ def test_correct_entries_verbose_logs_redacted_and_truncated(capsys) -> None:
 def test_correct_entries_no_verbose_has_no_diagnostic_logs(capsys) -> None:
     payload = {
         "choices": [
-            {
-                "message": {
-                    "content": '{"items":[{"idx_in_group":0,"text":"ok"}]}'
-                }
-            }
+            {"message": {"content": '{"items":[{"idx_in_group":0,"text":"ok"}]}'}}
         ]
     }
 
@@ -287,11 +279,7 @@ def test_correct_entries_no_verbose_has_no_diagnostic_logs(capsys) -> None:
 def test_correct_entries_verbose_logs_do_not_leak_text_content(capsys) -> None:
     payload = {
         "choices": [
-            {
-                "message": {
-                    "content": '{"items":[{"idx_in_group":0,"text":"ok"}]}'
-                }
-            }
+            {"message": {"content": '{"items":[{"idx_in_group":0,"text":"ok"}]}'}}
         ]
     }
 

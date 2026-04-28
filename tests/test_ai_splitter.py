@@ -5,7 +5,9 @@ from cuesub.ai_splitter import SplitSummary, ai_semantic_split
 
 
 class DummyResponse:
-    def __init__(self, payload: dict, should_raise: bool = False, text: str | None = None):
+    def __init__(
+        self, payload: dict, should_raise: bool = False, text: str | None = None
+    ):
         self._payload = payload
         self._should_raise = should_raise
         self.text = text if text is not None else str(payload)
@@ -45,20 +47,19 @@ def test_ai_split_returns_original_when_missing_config() -> None:
 
 def test_ai_split_success_with_json_array() -> None:
     client = DummyClient(
-        [
-            DummyResponse(
-                {
-                    "choices": [
-                        {"message": {"content": '["第一句", "第二句"]'}}
-                    ]
-                }
-            )
-        ]
+        [DummyResponse({"choices": [{"message": {"content": '["第一句", "第二句"]'}}]})]
     )
     stats = SplitSummary()
 
     out = ai_semantic_split(
-        "第一句第二句", 5, "https://api.example", "k", "m", 1.0, client=client, stats=stats
+        "第一句第二句",
+        5,
+        "https://api.example",
+        "k",
+        "m",
+        1.0,
+        client=client,
+        stats=stats,
     )
 
     assert out == ["第一句", "第二句"]
@@ -71,7 +72,9 @@ def test_ai_split_success_with_json_array() -> None:
 
 
 def test_ai_split_retries_then_fallback(capsys, monkeypatch) -> None:
-    client = DummyClient([httpx.HTTPError("a"), httpx.HTTPError("b"), httpx.HTTPError("c")])
+    client = DummyClient(
+        [httpx.HTTPError("a"), httpx.HTTPError("b"), httpx.HTTPError("c")]
+    )
     sleep_calls: list[float] = []
     stats = SplitSummary()
 
@@ -81,12 +84,20 @@ def test_ai_split_retries_then_fallback(capsys, monkeypatch) -> None:
     monkeypatch.setattr("cuesub.ai_splitter.time.sleep", fake_sleep)
 
     out = ai_semantic_split(
-        "句子", 5, "https://api.example", "k", "m", 1.0, client=client, verbose=True, stats=stats
+        "句子",
+        5,
+        "https://api.example",
+        "k",
+        "m",
+        1.0,
+        client=client,
+        verbose=True,
+        stats=stats,
     )
 
     captured = capsys.readouterr()
     assert out == ["句子"]
-    assert len(sleep_calls) >= 60
+    assert len(sleep_calls) == 60
     assert max(sleep_calls) <= 0.05
     assert sum(sleep_calls) == pytest.approx(3.0)
     assert "[AI_SPLIT_RETRY] attempt=1" in captured.err
@@ -102,7 +113,9 @@ def test_ai_split_retries_then_fallback(capsys, monkeypatch) -> None:
 
 
 def test_ai_split_uses_short_step_backoff(monkeypatch) -> None:
-    client = DummyClient([httpx.HTTPError("a"), httpx.HTTPError("b"), httpx.HTTPError("c")])
+    client = DummyClient(
+        [httpx.HTTPError("a"), httpx.HTTPError("b"), httpx.HTTPError("c")]
+    )
     sleep_calls: list[float] = []
 
     def fake_sleep(seconds: float) -> None:
@@ -187,7 +200,9 @@ def test_ai_split_verbose_logs_redacted_and_truncated(capsys) -> None:
 
 
 def test_ai_split_no_verbose_has_no_diagnostic_logs(capsys) -> None:
-    client = DummyClient([DummyResponse({"choices": [{"message": {"content": '["a"]'}}]})])
+    client = DummyClient(
+        [DummyResponse({"choices": [{"message": {"content": '["a"]'}}]})]
+    )
 
     out = ai_semantic_split(
         "句子",
@@ -206,7 +221,9 @@ def test_ai_split_no_verbose_has_no_diagnostic_logs(capsys) -> None:
 
 
 def test_ai_split_verbose_request_does_not_leak_text_content(capsys) -> None:
-    client = DummyClient([DummyResponse({"choices": [{"message": {"content": '["ok"]'}}]})])
+    client = DummyClient(
+        [DummyResponse({"choices": [{"message": {"content": '["ok"]'}}]})]
+    )
 
     ai_semantic_split(
         "敏感内容",

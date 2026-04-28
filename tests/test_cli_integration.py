@@ -178,7 +178,9 @@ def test_run_correct_keeps_timeline_and_count(tmp_path, monkeypatch, capsys) -> 
     assert "group_success=1" in captured.out
 
 
-def test_run_correct_prints_summary_without_verbose(tmp_path, monkeypatch, capsys) -> None:
+def test_run_correct_prints_summary_without_verbose(
+    tmp_path, monkeypatch, capsys
+) -> None:
     src = tmp_path / "in.srt"
     out = tmp_path / "out.srt"
     src.write_text("1\n00:00:00,000 --> 00:00:01,000\nhelo\n", encoding="utf-8")
@@ -250,7 +252,6 @@ def test_run_correct_rejects_length_mismatch(tmp_path, monkeypatch) -> None:
         )
 
 
-
 def test_main_convert_global_verbose_passed(monkeypatch, tmp_path) -> None:
     input_path = tmp_path / "input.json"
     input_path.write_text('{"segments": []}', encoding="utf-8")
@@ -265,7 +266,6 @@ def test_main_convert_global_verbose_passed(monkeypatch, tmp_path) -> None:
     main()
 
     assert captured["verbose"] is True
-
 
 
 def test_main_correct_subcommand_verbose_passed(monkeypatch, tmp_path) -> None:
@@ -287,7 +287,9 @@ def test_main_correct_subcommand_verbose_passed(monkeypatch, tmp_path) -> None:
     assert captured["verbose"] is True
 
 
-def test_run_convert_legacy_splitter_without_stats(monkeypatch, tmp_path, capsys) -> None:
+def test_run_convert_legacy_splitter_without_stats(
+    monkeypatch, tmp_path, capsys
+) -> None:
     payload = {
         "segments": [
             {

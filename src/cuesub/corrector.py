@@ -7,7 +7,6 @@ import httpx
 
 from cuesub.srt_parser import SrtEntry
 
-
 RETRY_DELAYS = [1.0, 2.0]
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 BACKOFF_SLEEP_SLICE = 0.05
@@ -116,8 +115,7 @@ def _correct_group_once(
     payload_data = {
         "hotwords": hotwords,
         "items": [
-            {"idx_in_group": idx, "text": entry.text}
-            for idx, entry in enumerate(group)
+            {"idx_in_group": idx, "text": entry.text} for idx, entry in enumerate(group)
         ],
         "rules": {
             "same_length": True,
@@ -310,4 +308,3 @@ def correct_entries(
     finally:
         if owns_client:
             http_client.close()
-

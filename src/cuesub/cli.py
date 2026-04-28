@@ -48,7 +48,9 @@ def _print_convert_summary(summary: SplitSummary) -> None:
     )
 
 
-def _build_legacy_correct_summary(entries: list[SrtEntry], gap: float) -> dict[str, int]:
+def _build_legacy_correct_summary(
+    entries: list[SrtEntry], gap: float
+) -> dict[str, int]:
     group_total = len(group_entries_by_gap(entries, gap))
     return {
         "group_total": group_total,
@@ -137,7 +139,9 @@ def run_convert(
                 final_parts.append(part)
 
         cues.extend(
-            align_sentences_to_words(final_parts, segment.words, segment.start, segment.end)
+            align_sentences_to_words(
+                final_parts, segment.words, segment.start, segment.end
+            )
         )
 
     output = render_srt(cues)
