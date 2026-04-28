@@ -54,4 +54,3 @@ def test_render_srt_entries_preserves_text_whitespace() -> None:
     ]
     out = render_srt_entries(entries)
     assert "\n  keep-space  \n" in out
-

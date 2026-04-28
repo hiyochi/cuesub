@@ -26,8 +26,6 @@ def test_align_fuzzy_match_when_exact_fails() -> None:
     assert cues[0].end == 1.0
 
 
-
-
 def test_align_allows_time_overlap_between_adjacent_cues() -> None:
     words = [
         Word(word="你好", start=0.0, end=0.8, score=0.9),

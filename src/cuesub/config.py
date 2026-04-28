@@ -13,7 +13,9 @@ class Config:
     model: str = ""
 
 
-def _pick(cli: dict, key: str, env_key: str, default: str | int | float) -> str | int | float:
+def _pick(
+    cli: dict, key: str, env_key: str, default: str | int | float
+) -> str | int | float:
     value = cli.get(key)
     if value is not None:
         return value

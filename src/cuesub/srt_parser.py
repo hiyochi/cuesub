@@ -29,7 +29,11 @@ def _parse_timestamp(value: str) -> float:
 
 
 def parse_srt(raw: str) -> list[SrtEntry]:
-    blocks = [block.strip() for block in raw.replace("\r\n", "\n").split("\n\n") if block.strip()]
+    blocks = [
+        block.strip()
+        for block in raw.replace("\r\n", "\n").split("\n\n")
+        if block.strip()
+    ]
     entries: list[SrtEntry] = []
 
     for block in blocks:
