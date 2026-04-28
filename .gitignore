@@ -17,3 +17,6 @@ wheels/
 
 # Claude local workspace artifacts
 .claude/
+
+# Superpowers plan artifacts
+docs/superpowers/plans/
