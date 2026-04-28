@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from cuesub.corrector import correct_entries, correct_group_with_ai, group_entries_by_gap, parse_hotwords
+from cuesub.corrector import (
+    CorrectionSummary,
+    correct_entries,
+    correct_group_with_ai,
+    group_entries_by_gap,
+    parse_hotwords,
+)
 from cuesub.srt_parser import SrtEntry
 
 
@@ -131,7 +137,7 @@ def test_correct_entries_continue_after_group_failure() -> None:
         SrtEntry(index=2, start=4.0, end=5.0, text="bad2"),
     ]
 
-    out = correct_entries(
+    out, summary = correct_entries(
         entries=entries,
         hotwords=["fixed"],
         gap=1.5,
@@ -144,6 +150,13 @@ def test_correct_entries_continue_after_group_failure() -> None:
 
     assert out[0].text == "bad1"
     assert out[1].text == "fixed"
+    assert summary == CorrectionSummary(
+        group_total=2,
+        group_success=1,
+        group_fallback=1,
+        retry_total=3,
+        fallback_entry_total=1,
+    )
 
 
 def test_correct_entries_returns_original_when_ai_not_configured() -> None:
@@ -151,7 +164,7 @@ def test_correct_entries_returns_original_when_ai_not_configured() -> None:
         SrtEntry(index=1, start=0.0, end=1.0, text="bad1"),
     ]
 
-    out = correct_entries(
+    out, summary = correct_entries(
         entries=entries,
         hotwords=["fixed"],
         gap=1.5,
@@ -163,6 +176,13 @@ def test_correct_entries_returns_original_when_ai_not_configured() -> None:
     )
 
     assert out == entries
+    assert summary == CorrectionSummary(
+        group_total=1,
+        group_success=0,
+        group_fallback=1,
+        retry_total=0,
+        fallback_entry_total=1,
+    )
 
 
 def test_correct_group_with_ai_propagates_keyboard_interrupt() -> None:
@@ -194,7 +214,7 @@ def test_correct_entries_verbose_logs_redacted_and_truncated(capsys) -> None:
     }
     entries = [SrtEntry(index=1, start=0.0, end=1.0, text="bad")]
 
-    out = correct_entries(
+    out, summary = correct_entries(
         entries=entries,
         hotwords=["ok"],
         gap=1.5,
@@ -208,6 +228,13 @@ def test_correct_entries_verbose_logs_redacted_and_truncated(capsys) -> None:
 
     logs = capsys.readouterr().err
     assert out[0].text == "ok"
+    assert summary == CorrectionSummary(
+        group_total=1,
+        group_success=1,
+        group_fallback=0,
+        retry_total=0,
+        fallback_entry_total=0,
+    )
     assert "[CORRECT_REQUEST]" in logs
     assert "[CORRECT_RESPONSE]" in logs
     assert "status=200" in logs
@@ -232,7 +259,7 @@ def test_correct_entries_no_verbose_has_no_diagnostic_logs(capsys) -> None:
         ]
     }
 
-    out = correct_entries(
+    out, summary = correct_entries(
         entries=[SrtEntry(index=1, start=0.0, end=1.0, text="bad")],
         hotwords=["ok"],
         gap=1.5,
@@ -246,6 +273,13 @@ def test_correct_entries_no_verbose_has_no_diagnostic_logs(capsys) -> None:
 
     logs = capsys.readouterr().err
     assert out[0].text == "ok"
+    assert summary == CorrectionSummary(
+        group_total=1,
+        group_success=1,
+        group_fallback=0,
+        retry_total=0,
+        fallback_entry_total=0,
+    )
     assert "CORRECT_" not in logs
 
 
@@ -260,7 +294,7 @@ def test_correct_entries_verbose_logs_do_not_leak_text_content(capsys) -> None:
         ]
     }
 
-    correct_entries(
+    out, summary = correct_entries(
         entries=[SrtEntry(index=1, start=0.0, end=1.0, text="敏感内容")],
         hotwords=["ok"],
         gap=1.5,
@@ -273,6 +307,35 @@ def test_correct_entries_verbose_logs_do_not_leak_text_content(capsys) -> None:
     )
 
     logs = capsys.readouterr().err
+    assert out[0].text == "ok"
+    assert summary == CorrectionSummary(
+        group_total=1,
+        group_success=1,
+        group_fallback=0,
+        retry_total=0,
+        fallback_entry_total=0,
+    )
     assert "敏感内容" not in logs
     assert "payload_preview=" not in logs
     assert "text_total_len=" in logs
+
+
+def test_correct_entries_returns_empty_and_zero_summary_when_groups_empty() -> None:
+    out, summary = correct_entries(
+        entries=[],
+        hotwords=["ok"],
+        gap=1.5,
+        base_url="https://x",
+        api_key="k",
+        model="m",
+        timeout=1.0,
+    )
+
+    assert out == []
+    assert summary == CorrectionSummary(
+        group_total=0,
+        group_success=0,
+        group_fallback=0,
+        retry_total=0,
+        fallback_entry_total=0,
+    )
