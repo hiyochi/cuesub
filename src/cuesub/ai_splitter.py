@@ -145,7 +145,7 @@ def ai_semantic_split(
                     (
                         f"[AI_SPLIT_REQUEST] url={url} timeout={timeout} "
                         f"authorization={redacted_auth} model={model} "
-                        f"max_len={max_len} text={text}"
+                        f"text={text}"
                     ),
                 )
                 start = time.perf_counter()
