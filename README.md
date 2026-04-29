@@ -100,7 +100,7 @@ uv run cuesub correct sample.srt --hotwords "Claude, CueSub" --gap 2.0 -o correc
 
 ```env
 CUESUB_MAX_LEN=80
-CUESUB_TIMEOUT=15
+CUESUB_TIMEOUT=60
 CUESUB_BASE_URL=https://api.example.com/v1
 CUESUB_API_KEY=your_api_key
 CUESUB_MODEL=gpt-4o-mini
