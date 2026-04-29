@@ -149,3 +149,7 @@ CUESUB_MODEL=gpt-4o-mini
 ```bash
 uv run pytest -q
 ```
+
+## License
+
+MIT
